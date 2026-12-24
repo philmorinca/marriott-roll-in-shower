@@ -269,14 +269,15 @@
     tagHotelRooms();
     tagText();
   }
-
-  // The site loads and swaps content without page loads, so rescan after changes and
-  // scrolling, at most every 300 ms. Attribute changes are not observed, so our own
-  // tags never trigger a rescan.
-  let timer = null;
-  function scheduleScan() {
-    if (timer === null) timer = setTimeout(() => { timer = null; scan(); }, 300);
+let frame = null;
+function scheduleScan() {
+  if (frame === null) {
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      scan();
+    });
   }
+}
   new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true, characterData: true });
   addEventListener('scroll', scheduleScan, { passive: true, capture: true });
 
