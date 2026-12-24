@@ -1,12 +1,11 @@
 // ==UserScript==
 // @name         Marriott roll-in shower tagger
 // @namespace    marriott-roll-in-shower
-// @version      2.5.0
+// @version      2.6.1
 // @description  Tags hotels and room types with roll-in showers on marriott.com, including search results and the booking flow
 // @match        https://www.marriott.com/*
 // @run-at       document-idle
 // @grant        none
-// @license      GPL-3.0-or-later
 // ==/UserScript==
 
 (function () {
@@ -26,7 +25,7 @@
 
   const CACHE_KEY = 'rollin-shower-cache-v4';
   const CACHE_MS = 24 * 60 * 60 * 1000;
-  const MAX_PARALLEL = 2;
+  const MAX_PARALLEL = 5;
 
   let cache = {};
   try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { /* start empty */ }
@@ -37,6 +36,7 @@
   const hotels = {};            // answers received on this page, complete or not
   const requested = new Set();  // hotels queued or being looked up
   const queue = [];
+  const distance = {};          // how far each hotel's card is from the screen, in pixels
   let active = 0;
   const refused = new Set();    // kinds of request Marriott refused: stop sending those
 
@@ -99,7 +99,9 @@
 
   function pump() {
     while (active < MAX_PARALLEL && queue.length) {
-      const code = queue.shift();
+      // Closest to the screen first, so fast scrolling is not stuck behind hotels already passed.
+      const code = queue.reduce((a, b) => ((distance[b] ?? 0) < (distance[a] ?? 0) ? b : a));
+      queue.splice(queue.indexOf(code), 1);
       active++;
       fetchHotel(code).then((hotel) => {
         hotels[code] = hotel;
@@ -108,7 +110,7 @@
           cache[code] = hotel;
           try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* storage full or off */ }
         }
-      }).finally(() => { active--; pump(); scheduleScan(); });
+      }).finally(() => { active--; scan(); pump(); });
     }
   }
 
@@ -194,18 +196,19 @@
     if (card) setAttr(card, CARD, badge && badge !== 'unknown' ? badge : null);
   }
 
-  function nearScreen(el) {
-    const box = el.getBoundingClientRect();
-    return box.height > 0 && box.bottom > -600 && box.top < innerHeight + 600;
-  }
-
-  // Search results: one card per hotel. Only hotels near the screen are looked up.
+  // Search results: one card per hotel. The whole page is looked up ahead of scrolling.
   function tagSearchResults() {
-    for (const card of document.querySelectorAll('.property-card[data-marsha]')) {
-      const code = card.dataset.marsha;
+    const cards = [...document.querySelectorAll('.property-card[data-marsha]')].filter((card) => card.dataset.marsha);
+    // Measure every card before asking for any hotel, so the first requests go to the closest ones.
+    for (const card of cards) {
+      const box = card.getBoundingClientRect();
+      // Cards the site has not revealed yet have no size or position: they come last.
+      distance[card.dataset.marsha.toUpperCase()] = box.height ? Math.max(0, box.top - innerHeight, -box.bottom) : 1e6;
+    }
+    cards.sort((a, b) => distance[a.dataset.marsha.toUpperCase()] - distance[b.dataset.marsha.toUpperCase()]);
+    for (const card of cards) {
       const title = card.querySelector('.title-container') || card.querySelector('.t-subtitle-xl');
-      if (!code || !title) continue;
-      tag(card, title, known(code) || nearScreen(card) ? hotelBadge(code) : null);
+      if (title) tag(card, title, hotelBadge(card.dataset.marsha));
     }
   }
 
@@ -269,15 +272,14 @@
     tagHotelRooms();
     tagText();
   }
-let frame = null;
-function scheduleScan() {
-  if (frame === null) {
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      scan();
-    });
+
+  // The site loads and swaps content without page loads, so rescan after changes and
+  // scrolling, at most every 100 ms. Attribute changes are not observed, so our own
+  // tags never trigger a rescan.
+  let timer = null;
+  function scheduleScan() {
+    if (timer === null) timer = setTimeout(() => { timer = null; scan(); }, 100);
   }
-}
   new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true, characterData: true });
   addEventListener('scroll', scheduleScan, { passive: true, capture: true });
 
