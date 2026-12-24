@@ -1,0 +1,85 @@
+name: Publish to Greasy Fork
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - marriott-roll-in-shower.user.js
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Greasy Fork of the push
+        env:
+          GREASYFORK_WEBHOOK_URL: ${{ secrets.GREASYFORK_WEBHOOK_URL }}
+          GREASYFORK_WEBHOOK_SECRET: ${{ secrets.GREASYFORK_WEBHOOK_SECRET }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          webhook_url = os.environ["GREASYFORK_WEBHOOK_URL"]
+          webhook_secret = os.environ["GREASYFORK_WEBHOOK_SECRET"]
+          if not webhook_url or not webhook_secret:
+              raise SystemExit(
+                  "Set GREASYFORK_WEBHOOK_URL and GREASYFORK_WEBHOOK_SECRET in repository Actions secrets."
+              )
+
+          parsed_url = urllib.parse.urlparse(webhook_url)
+          if parsed_url.scheme != "https" or parsed_url.hostname != "api.greasyfork.org":
+              raise SystemExit("GREASYFORK_WEBHOOK_URL must use https://api.greasyfork.org.")
+
+          with open(os.environ["GITHUB_EVENT_PATH"], "rb") as event_file:
+              payload = event_file.read()
+
+          signature = hmac.new(
+              webhook_secret.encode(), payload, hashlib.sha1
+          ).hexdigest()
+          request = urllib.request.Request(
+              webhook_url,
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "X-GitHub-Event": "push",
+                  "X-Hub-Signature": f"sha1={signature}",
+              },
+              method="POST",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  result = json.loads(response.read())
+          except urllib.error.HTTPError as error:
+              raise SystemExit(f"Greasy Fork webhook returned HTTP {error.code}.") from error
+          except urllib.error.URLError as error:
+              raise SystemExit(f"Could not reach Greasy Fork webhook: {error.reason}.") from error
+          except json.JSONDecodeError as error:
+              raise SystemExit("Greasy Fork webhook returned an invalid response.") from error
+
+          if not isinstance(result, dict):
+              raise SystemExit("Greasy Fork webhook returned an unexpected response.")
+
+          failed = result.get("updated_failed", [])
+          if failed:
+              raise SystemExit(
+                  "Greasy Fork could not update: " + ", ".join(failed)
+              )
+
+          updated = result.get("updated_scripts", [])
+          if not updated:
+              raise SystemExit(
+                  "Greasy Fork did not update a script. Check the Greasy Fork sync URL and webhook setup."
+              )
+
+          print("Published update to Greasy Fork: " + ", ".join(updated))
+          PY
