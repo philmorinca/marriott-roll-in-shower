@@ -16,3 +16,7 @@ A userscript that highlights Marriott hotels and room options when Marriott list
 3. Visit [Marriott.com](https://www.marriott.com/).
 
 The script uses Marriott's own room and hotel information. Availability and labels depend on the data Marriott provides; confirm accessibility details with the hotel before booking.
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
